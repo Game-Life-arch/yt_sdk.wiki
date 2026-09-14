@@ -6,9 +6,10 @@
 2. 前期准备（宿主机环境）
 在 x86_64 宿主机上安装跨架构二进制模拟工具与必要工具链：
 
-```sudo apt update
-sudo apt install -y qemu-user-static binfmt-support rsync git```
-
+```
+sudo apt update
+sudo apt install -y qemu-user-static binfmt-support rsync git
+```
 3. 挂载镜像（Mount）
 3.1 探测并建立分区回环设备
 由于 .img 是包含 GPT 分区表的整盘镜像，需通过 losetup -Pf 自动识别并建立分区映射：
