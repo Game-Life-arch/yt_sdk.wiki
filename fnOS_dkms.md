@@ -65,7 +65,7 @@ echo "fdtfile=rockchip/rk3588-G98.dtb" | sudo tee -a ~/fnos_work/target_root/boo
 
 4.2 植入指定分支驱动源码
 将源码仓库中 G98_DSA 分支的代码导出并植入目标系统的 /usr/src/ 目录下：
-
+```
 # 创建 DKMS 源码规范目录（命名格式：<包名>-<版本号>）
 sudo mkdir -p ~/fnos_work/target_root/usr/src/yt921x-0.001.00
 
@@ -77,11 +77,15 @@ sudo mkdir -p ~/fnos_work/target_root/usr/src/r8125-9.018.00
 
 # 从github提取 G98 分支代码文件（不携带庞大的 git 元数据）
 sudo git clone --single-branch -b G98 --depth 1 https://github.com/spdffxyp/realtek-r8125-dkms ~/fnos_work/target_root/usr/src/r8125-9.018.00/
+```
 注意（RTNL 锁修复）：请确保 yt921x 源码中 yt921x_dsa_port_setup 函数在调用 netdev_update_features(dev) 及修改 wanted_features 前后已包含 rtnl_lock() 和 rtnl_unlock()，以消除内核 RTNL: assertion failed 刷屏警告。
 
 4.3 chroot 进入目标 ARM64 系统
+```
 sudo chroot ~/fnos_work/target_root /bin/bash
+```
 4.4 网络配置与 DKMS 安装（在 chroot 环境下运行）
+```
 # 1. 临时配置 DNS 确保 chroot 内可正常联网
 echo "nameserver 223.5.5.5" > /etc/resolv.conf
 echo "nameserver 8.8.8.8" >> /etc/resolv.conf
@@ -89,7 +93,9 @@ echo "nameserver 8.8.8.8" >> /etc/resolv.conf
 # 2. 安装 dkms 软件包
 apt update
 apt install -y dkms
+```
 4.5 编译、安装驱动与更新 initramfs（在 chroot 环境下运行）
+```
 # 1. 获取目标 ARM 内核版本（例如 6.18.18.c951-trim）
 KERNEL_VER=$(ls /lib/modules | sort -V | tail -n 1)
 echo "Target Kernel: $KERNEL_VER"
@@ -104,7 +110,9 @@ dkms build -m r8125 -v 9.018.00 -k $KERNEL_VER
 dkms install -m r8125 -v 9.018.00 -k $KERNEL_VER --force
 # 3. 更新 initramfs，确保开机阶段即可加载驱动
 update-initramfs -u -k all
+```
 4.6 验证构建结果（在 chroot 环境下运行）
+```
 # 查看 DKMS 状态
 dkms status
 
@@ -112,12 +120,14 @@ dkms status
 modinfo -k $KERNEL_VER yt921x
 modinfo -k $KERNEL_VER tag_yt921x
 modinfo -k $KERNEL_VER r8169
+```
 预期：dkms status 显示 installed，modinfo 能够打印出模块的详细签名与依赖信息。
 
 4.7 固化 fnOS OTA 升级全自动构建体系（在 chroot 环境下运行）
 由于 fnOS 系统升级由后台守护进程（updatemgr）直接调用 dpkg -i *.deb 安装，完全绕过 APT 前端，且升级时头文件包与内核包安装存在时序差。配置 dpkg 事务钩子 + 关机守护服务 双保险：
 
 1. 编写通用的全内核自动构建脚本
+```
 tee /usr/local/sbin/dkms-autoinstall-all << 'EOF'
 #!/bin/bash
 # 遍历 /lib/modules/ 下所有具备编译头文件的内核版本
@@ -130,11 +140,15 @@ done
 EOF
 
 chmod +x /usr/local/sbin/dkms-autoinstall-all
+```
 2. 配置第一道保险（dpkg 全局后置钩子）
+```
 tee /etc/dpkg/dpkg.cfg.d/99-dkms-autoinstall << 'EOF'
 post-invoke=/usr/local/sbin/dkms-autoinstall-all
 EOF
+```
 3. 配置第二道保险（系统关机/重启守护服务，预留 180s 编译时间）
+```
 tee /etc/systemd/system/dkms-reboot-guard.service << 'EOF'
 [Unit]
 Description=DKMS Build Guard Before Reboot/Shutdown
@@ -156,10 +170,13 @@ EOF
 # 启用关机守护服务
 # 实测不需要，所以默认不开启，可以按需开启
 # systemctl enable dkms-reboot-guard.service
+
+```
 4.8 配置 DSA 主端口防漂移与非托管（在 chroot 环境下运行）
 防止 RK3588 片内 GMAC 控制器与 PCIe 网卡抢占 ethX 造成名称漂移，并禁止 NetworkManager 对 DSA 内部主管道分配 IP：
 
 1. 配置 udev 硬件基地址固定命名与非托管标记
+```
 tee /etc/udev/rules.d/99-dsa-master.rules << 'EOF'
 # 1. 根据硬件物理基地址固定重命名dsa cpu口
 SUBSYSTEM=="net", ACTION=="add", KERNELS=="fe1b0000.ethernet", NAME="dsa-master0"
@@ -172,23 +189,28 @@ SUBSYSTEM=="net", ACTION=="add", KERNELS=="0003:31:00.0", NAME="2G5p2"
 # 3. 对重命名后的 dsa-master* 始终标记为非托管（对 add/move/change 全部事件生效）
 SUBSYSTEM=="net", KERNEL=="dsa-master*", ENV{NM_UNMANAGED}="1"
 EOF
+```
 2. 配置 NetworkManager 原生非托管（最强优先级）
+```
 tee /etc/NetworkManager/conf.d/99-dsa-unmanaged.conf << 'EOF'
 [keyfile]
 unmanaged-devices=interface-name:dsa-master*
 EOF
+```
 3. 禁用 trim_nic_name_consistency服务
 1.2.0602系统中存在trim_nic_name_consistency服务，会对根据/usr/trim/etc/trim_nic_name_consistency.conf文件对网卡进行命名，所以需要禁用这个服务
-
+```
 systemctl stop trim_nic_name_consistency.service
 systemctl disable trim_nic_name_consistency.service
 systemctl mask trim_nic_name_consistency.service
+```
 4.9 注入动态钩子：全自动在前端 Web 隐藏非托管网口（在 chroot 环境下运行）
 由于 fnOS 闭源 C++ 网络服务（network_service）会将底层拥有真实硬件节点的设备无条件列入网页端，导致未配 IP 的 unmanaged 端口（如 dsa-master0/1）在页面上永远显示为“连接中...”。
 
 通过编译极简 C 共享库拦截 nm_device_is_software，凡是在 NetworkManager 中被标记为 unmanaged 的网口，自动对前端 Web 界面隐形：
 
 1. 编译零依赖动态钩子库
+```
 cat << 'EOF' > /tmp/dsa_hide.c
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -241,9 +263,10 @@ tee /etc/systemd/system/network_service.service.d/override.conf << 'EOF'
 [Service]
 Environment="LD_PRELOAD=/usr/local/lib/libdsa_hide.so"
 EOF
+```
 4.10 镜像瘦身与历史痕迹清理（在 chroot 环境下运行）
 为了避免操作记录和缓存留在最终镜像中，在退出前执行清理：
-
+```
 # 1. 清理 APT 包缓存与临时文件
 apt clean
 rm -rf /var/lib/apt/lists/*
@@ -259,9 +282,10 @@ rm -f ~/.bash_history
 
 # 4. 退出 chroot 环境
 exit
+```
 5. 卸载与释放（Unmount）
 完成系统修改后，必须在宿主机上按序卸载虚拟文件系统与磁盘挂载点，并断开回环设备：
-
+```
 # 1. 清理宿主机复制进系统的 QEMU 模拟器
 sudo rm -f ~/fnos_work/target_root/usr/bin/qemu-aarch64-static
 
@@ -277,21 +301,25 @@ sudo umount ~/fnos_work/target_root
 
 # 4. 释放 loop 回环设备（根据前面实际生成的 loop 名称执行）
 sudo losetup -d /dev/loop0
+```
 6. 验证与产物交付
 此时原始的 .img 文件（如 /tmp/fnos_Mainland-PE_arm_1.2.0302_nanopc-t6_2288.img）已就地修改完成。
 
 刷写测试：使用 Etcher 或 dd 命令将该 .img 镜像直接刷写入 TF/SD 卡或 eMMC 模块。
 设备开机验证：
+
+
+```
 # 查看驱动模块加载情况
 lsmod | grep -E "yt921x|tag_yt921x|dsa"
 
 # 查看网络端口初始化状态
 ip link
-Web 页面验证： 登录飞牛 OS 网页端（系统设置 
-→
- 网络设置），界面将自动隐藏 dsa-master0/1，只显示整洁的 10 个物理网口（2个 2.5G 网卡 + 8个 LAN 子端口）。
+``
+Web 页面验证： 登录飞牛 OS 网页端（系统设置 → 网络设置），界面将自动隐藏 dsa-master0/1，只显示整洁的 10 个物理网口（2个 2.5G 网卡 + 8个 LAN 子端口）。
 OTA 升级验证： 直接在 fnOS Web 页面点击「系统升级」，升级并自动重启后，运行 dkms status 与 uname -r，验证新内核驱动是否已全自动就绪。
 -1. 命令行记录
+```
 root@G98:/# dkms status
 r8125/9.018.00, 6.18.18.c951-trim, aarch64: installed
 r8125/9.018.00, 6.18.18.c963-trim, aarch64: installed
@@ -352,3 +380,4 @@ root@G98:/# cat /etc/NetworkManager/conf.d/99-dsa-unmanaged.conf
 [keyfile]
 unmanaged-devices=interface-name:dsa-master*
 root@G98:/#
+```
