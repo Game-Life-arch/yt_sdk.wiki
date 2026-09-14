@@ -13,17 +13,19 @@ sudo apt install -y qemu-user-static binfmt-support rsync git
 3. 挂载镜像（Mount）
 3.1 探测并建立分区回环设备
 由于 .img 是包含 GPT 分区表的整盘镜像，需通过 losetup -Pf 自动识别并建立分区映射：
-
+```
 # 将镜像映射为 loop 设备（替换为实际镜像文件路径）
 sudo losetup -Pf /path-to-fnos.img
 
 # 查看映射的 loop 设备名称及分区
 lsblk | grep loop
+```
 说明：通常生成形如 /dev/loop0 的设备。其中：
 
 loop0p1：/boot 引导分区（约 370MB）
 loop0p2：/ 根文件系统分区（rootfs，约 3.2GB）
 3.2 挂载文件系统
+```
 # 创建工作挂载点
 mkdir -p ~/fnos_work/target_root
 
@@ -32,7 +34,9 @@ sudo mount /dev/loop0p2 ~/fnos_work/target_root/
 
 # 2. 挂载 /boot (第 1 分区)
 sudo mount /dev/loop0p1 ~/fnos_work/target_root/boot/
+```
 3.3 注入 QEMU 模拟器并绑定虚拟文件系统
+```
 # 复制 x86->ARM64 指令转换模拟器到目标根系统
 sudo cp /usr/bin/qemu-aarch64-static ~/fnos_work/target_root/usr/bin/
 
@@ -41,15 +45,22 @@ sudo mount --bind /dev ~/fnos_work/target_root/dev
 sudo mount --bind /proc ~/fnos_work/target_root/proc
 sudo mount --bind /sys ~/fnos_work/target_root/sys
 sudo mount --bind /run ~/fnos_work/target_root/run
+```
 4. 植入源码与修改系统（Modify）
 4.1 植入设备树
 将适配好的dtb文件覆盖至boot分区指定文件夹下：
-
+```
 #sudo cp /mnt/armbian/armbian/cache/sources/linux-kernel-worktree/6.18__rockchip64__arm64/arch/arm64/boot/dts/rockchip/rk3588-G98.dtb  boot/dtb/rockchip/rk3588-nanopc-t6.dtb
+```
 植入独立命名的 DTB 文件（避免内核更新钩子覆盖）：
+
+```
 sudo cp /mnt/armbian/armbian/cache/sources/linux-kernel-worktree/6.18__rockchip64__arm64/arch/arm64/boot/dts/rockchip/rk3588-G98.dtb ~/fnos_work/target_root/boot/dtb/rockchip/rk3588-G98.dtb
+```
 修改 fnEnv.txt 引导配置文件，在文件末尾增加fdtfile，指定加载自定义设备树：
+```
 echo "fdtfile=rockchip/rk3588-G98.dtb" | sudo tee -a ~/fnos_work/target_root/boot/fnEnv.txt
+```
 按此方案修改后，即使系统执行 OTA 升级或内核升级触发 10-sync-dtb，系统依然会从 /boot/fnEnv.txt 读取 fdtfile=rockchip/rk3588-G98.dtb，不会跳回至使用原始设备树。
 
 4.2 植入指定分支驱动源码
